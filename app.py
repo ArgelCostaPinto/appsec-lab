@@ -123,13 +123,17 @@ def create_note():
     return jsonify(id=cur.lastrowid), 201
 
 
-# FALHA 1 — IDOR (Insecure Direct Object Reference) / OWASP A01: Broken Access Control
-# Exercício: compare esta rota com list_notes() acima. O que está faltando?
+# FALHA 1 — IDOR (OWASP A01: Broken Access Control) — CORRIGIDA
+# Correção: a consulta filtra também pelo dono (owner_id = usuário da SESSÃO).
+# O id do usuário vem sempre da sessão (assinada pelo servidor), nunca da URL/corpo.
+# Nota de outra pessoa responde 404 (e não 403) para não revelar que o id existe
+# — assim o atacante não consegue enumerar quais notas existem.
 @app.get("/notes/<int:note_id>")
 @login_required
 def get_note(note_id):
     note = get_db().execute(
-        "SELECT * FROM notes WHERE id = ?", (note_id,)
+        "SELECT * FROM notes WHERE id = ? AND owner_id = ?",
+        (note_id, session["user_id"]),
     ).fetchone()
     if note is None:
         return jsonify(error="nota não encontrada"), 404
@@ -141,11 +145,13 @@ def get_note(note_id):
 def update_note(note_id):
     data = request.get_json(silent=True) or {}
     db = get_db()
-    db.execute(
-        "UPDATE notes SET title = ?, content = ? WHERE id = ?",
-        (data.get("title", ""), data.get("content", ""), note_id),
+    cur = db.execute(
+        "UPDATE notes SET title = ?, content = ? WHERE id = ? AND owner_id = ?",
+        (data.get("title", ""), data.get("content", ""), note_id, session["user_id"]),
     )
     db.commit()
+    if cur.rowcount == 0:  # nenhuma linha alterada: não existe OU não é sua
+        return jsonify(error="nota não encontrada"), 404
     return jsonify(message="nota atualizada")
 
 
