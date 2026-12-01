@@ -7,7 +7,7 @@ Rode só na sua máquina (127.0.0.1). Nunca exponha na internet.
 import sqlite3
 from functools import wraps
 
-from flask import Flask, g, jsonify, request, session
+from flask import Flask, g, jsonify, redirect, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 DB_PATH = "lab.db"
@@ -38,6 +38,12 @@ def init_db():
         """
         DROP TABLE IF EXISTS users;
         DROP TABLE IF EXISTS notes;
+        DROP TABLE IF EXISTS mural;
+        CREATE TABLE mural (
+            id        INTEGER PRIMARY KEY,
+            author_id INTEGER NOT NULL REFERENCES users(id),
+            msg       TEXT NOT NULL
+        );
         CREATE TABLE users (
             id       INTEGER PRIMARY KEY,
             username TEXT UNIQUE NOT NULL,
@@ -66,6 +72,9 @@ def init_db():
     db.executemany(
         "INSERT INTO notes (owner_id, title, content) VALUES (?, ?, ?)", notes
     )
+    db.execute(
+        "INSERT INTO mural (author_id, msg) VALUES (2, 'Bem-vindos ao mural da equipe!')"
+    )
     db.commit()
     db.close()
 
@@ -81,15 +90,29 @@ def login_required(view):
     return wrapper
 
 
+@app.get("/")
+def home():
+    """Página de login para usar no navegador."""
+    return """<!doctype html><meta charset="utf-8"><title>appsec-lab</title>
+<h1>appsec-lab</h1>
+<form method="post" action="/login">
+  <input name="username" placeholder="usuário"> <input name="password" type="password" placeholder="senha">
+  <button>Entrar</button>
+</form>"""
+
+
 @app.post("/login")
 def login():
-    data = request.get_json(silent=True) or {}
+    # aceita JSON (curl) ou formulário (navegador)
+    data = request.get_json(silent=True) or request.form
     user = get_db().execute(
         "SELECT * FROM users WHERE username = ?", (data.get("username"),)
     ).fetchone()
     if user is None or not check_password_hash(user["password"], data.get("password", "")):
         return jsonify(error="usuário ou senha inválidos"), 401
     session["user_id"] = user["id"]
+    if request.form:
+        return redirect("/mural")
     return jsonify(message=f"bem-vindo, {user['username']}", user_id=user["id"])
 
 
@@ -173,6 +196,45 @@ def update_note(note_id):
     if cur.rowcount == 0:  # nenhuma linha alterada: não existe OU não é sua
         return jsonify(error="nota não encontrada"), 404
     return jsonify(message="nota atualizada")
+
+
+# ---------------------------------------------------------------- mural
+# FALHA 3 — XSS armazenado (Stored Cross-Site Scripting) / OWASP A03: Injection
+# O mural é uma página HTML que TODOS os usuários logados veem.
+# Exercício: o que o navegador faz se a mensagem tiver uma tag HTML, como <b> ou <script>?
+@app.get("/mural")
+@login_required
+def ver_mural():
+    db = get_db()
+    eu = db.execute(
+        "SELECT username FROM users WHERE id = ?", (session["user_id"],)
+    ).fetchone()
+    rows = db.execute(
+        "SELECT u.username, m.msg FROM mural m JOIN users u ON u.id = m.author_id ORDER BY m.id"
+    ).fetchall()
+    itens = "".join(f"<li><b>{r['username']}</b>: {r['msg']}</li>" for r in rows)
+    return f"""<!doctype html><meta charset="utf-8"><title>Mural</title>
+<p>Logado como <b>{eu['username']}</b> · <a href="/">trocar usuário</a></p>
+<h1>Mural da equipe</h1>
+<ul>{itens}</ul>
+<form method="post" action="/mural">
+  <input name="msg" size="60" placeholder="escreva uma mensagem"> <button>Publicar</button>
+</form>"""
+
+
+@app.post("/mural")
+@login_required
+def postar_mural():
+    data = request.get_json(silent=True) or request.form
+    db = get_db()
+    db.execute(
+        "INSERT INTO mural (author_id, msg) VALUES (?, ?)",
+        (session["user_id"], data.get("msg", "")),
+    )
+    db.commit()
+    if request.form:
+        return redirect("/mural")
+    return jsonify(message="publicado"), 201
 
 
 if __name__ == "__main__":
