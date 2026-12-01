@@ -110,6 +110,25 @@ def list_notes():
     return jsonify([dict(r) for r in rows])
 
 
+# FALHA 2 — SQL Injection (OWASP A03: Injection)
+# A busca deveria procurar só nas SUAS notas, pelo título.
+# Exercício: o que acontece se o termo buscado tiver uma aspa simples (')?
+@app.get("/notes/search")
+@login_required
+def search_notes():
+    termo = request.args.get("q", "")
+    sql = (
+        f"SELECT id, title FROM notes "
+        f"WHERE owner_id = {session['user_id']} AND title LIKE '%{termo}%'"
+    )
+    try:
+        rows = get_db().execute(sql).fetchall()
+    except sqlite3.Error as e:
+        # Mostrar o erro do banco ao usuário também é uma falha (vazamento de informação)
+        return jsonify(error=str(e), sql=sql), 500
+    return jsonify([dict(r) for r in rows])
+
+
 @app.post("/notes")
 @login_required
 def create_note():
