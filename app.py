@@ -110,22 +110,23 @@ def list_notes():
     return jsonify([dict(r) for r in rows])
 
 
-# FALHA 2 — SQL Injection (OWASP A03: Injection)
-# A busca deveria procurar só nas SUAS notas, pelo título.
-# Exercício: o que acontece se o termo buscado tiver uma aspa simples (')?
+# FALHA 2 — SQL Injection (OWASP A03: Injection) — CORRIGIDA
+# Correção 1: consulta parametrizada (?). O banco recebe o comando e os dados
+#   SEPARADOS, então aspas, OR e -- no termo são só texto, nunca código SQL.
+#   Os % do LIKE vão no VALOR do parâmetro, não grudados no comando.
+# Correção 2: erro genérico para o usuário; o detalhe vai só para o log do servidor.
 @app.get("/notes/search")
 @login_required
 def search_notes():
     termo = request.args.get("q", "")
-    sql = (
-        f"SELECT id, title FROM notes "
-        f"WHERE owner_id = {session['user_id']} AND title LIKE '%{termo}%'"
-    )
     try:
-        rows = get_db().execute(sql).fetchall()
-    except sqlite3.Error as e:
-        # Mostrar o erro do banco ao usuário também é uma falha (vazamento de informação)
-        return jsonify(error=str(e), sql=sql), 500
+        rows = get_db().execute(
+            "SELECT id, title FROM notes WHERE owner_id = ? AND title LIKE ?",
+            (session["user_id"], f"%{termo}%"),
+        ).fetchall()
+    except sqlite3.Error:
+        app.logger.exception("erro na busca de notas")
+        return jsonify(error="erro interno"), 500
     return jsonify([dict(r) for r in rows])
 
 
