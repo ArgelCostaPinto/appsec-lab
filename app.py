@@ -8,6 +8,7 @@ import sqlite3
 from functools import wraps
 
 from flask import Flask, g, jsonify, redirect, request, session
+from markupsafe import escape
 from werkzeug.security import check_password_hash, generate_password_hash
 
 DB_PATH = "lab.db"
@@ -199,9 +200,14 @@ def update_note(note_id):
 
 
 # ---------------------------------------------------------------- mural
-# FALHA 3 — XSS armazenado (Stored Cross-Site Scripting) / OWASP A03: Injection
-# O mural é uma página HTML que TODOS os usuários logados veem.
-# Exercício: o que o navegador faz se a mensagem tiver uma tag HTML, como <b> ou <script>?
+# FALHA 3 — XSS armazenado (OWASP A03: Injection) — CORRIGIDA
+# Correção na SAÍDA: a mensagem é guardada crua no banco e escapada só ao
+#   montar o HTML, com markupsafe.escape(). Assim < vira &lt; etc.: o navegador
+#   MOSTRA o texto em vez de executá-lo, e a mensagem original é preservada.
+#   O escaping é específico do contexto (aqui, HTML); outra saída (JSON, PDF)
+#   usaria o encoding dela.
+# Defesa em profundidade: cabeçalho Content-Security-Policy bloqueia scripts
+#   inline, então mesmo um escaping esquecido não executa.
 @app.get("/mural")
 @login_required
 def ver_mural():
@@ -212,14 +218,19 @@ def ver_mural():
     rows = db.execute(
         "SELECT u.username, m.msg FROM mural m JOIN users u ON u.id = m.author_id ORDER BY m.id"
     ).fetchall()
-    itens = "".join(f"<li><b>{r['username']}</b>: {r['msg']}</li>" for r in rows)
-    return f"""<!doctype html><meta charset="utf-8"><title>Mural</title>
-<p>Logado como <b>{eu['username']}</b> · <a href="/">trocar usuário</a></p>
+    itens = "".join(
+        f"<li><b>{escape(r['username'])}</b>: {escape(r['msg'])}</li>" for r in rows
+    )
+    html = f"""<!doctype html><meta charset="utf-8"><title>Mural</title>
+<p>Logado como <b>{escape(eu['username'])}</b> · <a href="/">trocar usuário</a></p>
 <h1>Mural da equipe</h1>
 <ul>{itens}</ul>
 <form method="post" action="/mural">
   <input name="msg" size="60" placeholder="escreva uma mensagem"> <button>Publicar</button>
 </form>"""
+    resp = app.make_response(html)
+    resp.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'"
+    return resp
 
 
 @app.post("/mural")
